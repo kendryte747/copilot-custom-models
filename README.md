@@ -4,7 +4,7 @@ Add models from your own endpoints to the native VS Code Chat model picker. The 
 
 ## Install and register a model
 
-1. In VS Code Desktop 1.110 or later, run **Extensions: Install from VSIX...** and select the packaged `.vsix` file.
+1. In VS Code Desktop 1.110 or later, run **Extensions: Install from VSIX...** and select the packaged `.vsix` file. For Remote SSH, WSL or Dev Containers, install the extension in the remote workspace.
 2. Run **Custom Models: Add Provider**. The Providers tab opens with a single form for the provider and its first model.
 3. Enter a provider name, select a protocol, and enter the base URL. Enter your API key in the masked field unless the endpoint supports anonymous access.
 4. Select **Fetch Models** and choose a model, or enter its ID manually. Review the context window and maximum output in tokens. Select **Enable tool calling** if supported, then select **Add provider**.
@@ -30,9 +30,13 @@ Use the provider actions to add models, edit the endpoint, change the API key or
 
 The extension stores provider metadata in VS Code's extension global state and API keys in Secret Storage. Editing a provider never displays its saved key. Leave the key blank to keep it, enter a replacement or select **Remove saved key**. Changing the protocol or base URL requires replacing or removing an existing key. Removing the last model also removes the provider and its key after confirmation. Existing providers configured outside this extension are not imported or modified.
 
+## Remote workspaces
+
+If a model appears in the picker but Chat reports "The selected model ... is not available", check that **Custom Models for Copilot Chat** is installed on the remote host alongside Copilot Chat. When upgrading from the desktop-only version 0.1.0, update the local copy as well. Run **Developer: Reload Window** and select the model again.
+
 ## Scope and privacy
 
-- The extension runs on the desktop side of remote sessions, including WSL. The endpoint must be accessible from the desktop.
+- The extension runs where the workspace is open. In a remote window, the remote host handles requests and API keys and must be able to reach the endpoint. Only use trusted hosts. `localhost` refers to that host, not your desktop.
 - Chat history, code supplied by Chat and tool results go to the selected endpoint. Only use providers you trust. Prefer HTTPS; HTTP sends data and keys without encryption. Request redirects are rejected.
 - Text, streaming, cancellation and tool calls are supported. Copilot controls tool execution. Image input is not supported. Token counting is a local UTF-8 size estimate, not the server's tokenizer.
 

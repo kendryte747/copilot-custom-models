@@ -85,6 +85,11 @@ function host() {
 
 const sample = { id: 'sample-id', contextWindow: 131072, maxOutput: 8192, tools: true };
 
+test('the model provider runs alongside Copilot Chat in remote workspaces', () => {
+  // A UI-only provider appears in the picker but misses the remote host's model cache.
+  assert.deepEqual(require('../package.json').extensionKind, ['workspace']);
+});
+
 test('add command opens the in-panel form and saves only on submit', async () => {
   const h = host();
   await h.command('addProvider');
