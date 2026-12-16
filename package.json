@@ -1,0 +1,64 @@
+{
+  "name": "modeljetty-for-copilot",
+  "displayName": "Custom Models for Copilot Chat",
+  "icon": "icon.png",
+  "description": "Register OpenAI-compatible and Anthropic-compatible endpoints in the VS Code Chat model picker.",
+  "publisher": "xiael",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kendryte747/copilot-custom-models.git"
+  },
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.110.0"
+  },
+  "categories": [
+    "Chat",
+    "Machine Learning"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languageModelChatProviders": [
+      {
+        "vendor": "copilot-custom-models",
+        "displayName": "Custom Models",
+        "managementCommand": "copilotCustomModels.manageProviders"
+      }
+    ],
+    "commands": [
+      {
+        "command": "copilotCustomModels.addProvider",
+        "category": "Custom Models",
+        "title": "Add Provider"
+      },
+      {
+        "command": "copilotCustomModels.manageProviders",
+        "category": "Custom Models",
+        "title": "Manage Providers"
+      }
+    ]
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "npm run check && esbuild src/extension.ts --bundle --platform=node --target=node22 --external:vscode --outfile=dist/extension.js && esbuild src/webview.ts src/webview.css --bundle --outdir=dist",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "vscode:prepublish": "npm test",
+    "package": "vsce package --no-dependencies --skip-license"
+  },
+  "dependencies": {
+    "eventsource-parser": "^3.0.6",
+    "lucide": "^0.468.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "@types/vscode": "1.110.0",
+    "@vscode/vsce": "^3.6.2",
+    "esbuild": "^0.27.0",
+    "typescript": "~5.9.3"
+  }
+}
