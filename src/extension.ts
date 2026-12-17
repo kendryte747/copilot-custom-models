@@ -22,7 +22,7 @@ export function activate(context: vscode.ExtensionContext) {
         tooltip: p.name + ' / ' + protocols[p.protocol].label,
         maxInputTokens: model.contextWindow - model.maxOutput,
         maxOutputTokens: model.maxOutput,
-        capabilities: { toolCalling: model.tools, imageInput: false },
+        capabilities: { toolCalling: model.tools, imageInput: model.imageInput === true },
       })));
     },
 

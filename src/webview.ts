@@ -66,7 +66,8 @@ function modelRow(providerId: string, model: ProviderView['models'][number]) {
     button('Remove model', Trash2, { action: 'removeModel', ...target }),
   );
   row.append(element('td', modelId), element('td', model.contextWindow.toLocaleString()),
-    element('td', model.maxOutput.toLocaleString()), element('td', model.tools ? 'Enabled' : 'Off'), actions);
+    element('td', model.maxOutput.toLocaleString()), element('td', model.tools ? 'Enabled' : 'Off'),
+    element('td', model.imageInput ? 'Enabled' : 'Off'), actions);
   return row;
 }
 
@@ -89,7 +90,7 @@ function section(provider: ProviderView, models: ProviderView['models']) {
   const table = element('table');
   table.setAttribute('aria-label', provider.name + ' models');
   const heading = table.createTHead().insertRow();
-  for (const label of ['Model', 'Context', 'Max output', 'Tools', '']) heading.append(element('th', label));
+  for (const label of ['Model', 'Context', 'Max output', 'Tools', 'Images', '']) heading.append(element('th', label));
   const body = table.createTBody();
   for (const model of models) body.append(modelRow(providerId, model));
   group.append(top, details, table);

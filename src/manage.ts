@@ -11,7 +11,7 @@ function validateModel(input?: Model, existing: Model[] = [], previousId?: strin
   if (existing.some(model => model.id !== previousId && model.id === id)) {
     throw new Error('That model ID is already registered for this provider.');
   }
-  const { contextWindow, maxOutput, tools } = input;
+  const { contextWindow, maxOutput, tools, imageInput = false } = input;
   if (!Number.isInteger(contextWindow) || contextWindow < 2 || contextWindow > 2147483647) {
     throw new Error('Context window must be a whole number between 2 and 2,147,483,647.');
   }
@@ -19,7 +19,8 @@ function validateModel(input?: Model, existing: Model[] = [], previousId?: strin
     throw new Error('Maximum output must be positive and smaller than the context window.');
   }
   if (typeof tools !== 'boolean') throw new Error('Invalid tool setting.');
-  return { id, contextWindow, maxOutput, tools };
+  if (typeof imageInput !== 'boolean') throw new Error('Invalid image input setting.');
+  return { id, contextWindow, maxOutput, tools, imageInput };
 }
 
 function validateConnection(data: Connection, current?: Provider) {

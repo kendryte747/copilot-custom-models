@@ -7,7 +7,7 @@ Add models from your own endpoints to the native VS Code Chat model picker. The 
 1. In VS Code Desktop 1.110 or later, run **Extensions: Install from VSIX...** and select the packaged `.vsix` file. For Remote SSH, WSL or Dev Containers, install the extension in the remote workspace.
 2. Run **Custom Models: Add Provider**. The Providers tab opens with a single form for the provider and its first model.
 3. Enter a provider name, select a protocol, and enter the base URL. Enter your API key in the masked field unless the endpoint supports anonymous access.
-4. Select **Fetch Models** and choose a model, or enter its ID manually. Review the context window and maximum output in tokens. Select **Enable tool calling** if supported, then select **Add provider**.
+4. Select **Fetch Models** and choose a model, or enter its ID manually. Review the context window and maximum output in tokens. Select **Enable tool calling** and **Enable image input** as supported by your model, then select **Add provider**.
 5. Open Copilot Chat and select the model. If hidden, check **Manage Language Models**. An organization policy can restrict use of third-party models.
 
 | Protocol | Example base URL | Appended path | Authentication |
@@ -24,7 +24,9 @@ For example, for a Kendryte gateway exposing `Qwen4-35B-A3B-FP8` via Responses, 
 
 ## Manage providers
 
-Run **Custom Models: Manage Providers** to open the providers tab. Search by provider, protocol, base URL or model ID. Each provider shows its authentication status, models, token limits and tool support. The tab refreshes as you make changes.
+Run **Custom Models: Manage Providers** to open the providers tab. Search by provider, protocol, base URL or model ID. Each provider shows its authentication status, models, token limits, tool calling and image input settings. The tab refreshes as you make changes.
+
+**Image input** is off by default, including for previously saved models. To use images with an existing model such as `Qwen4-35B-A3B-FP8`, choose **Edit model** (pencil), check **Enable image input**, then **Save changes**. Reselect the model in Chat and attach an image. Both the model and the endpoint must support image input.
 
 Use the provider actions to add models, edit the endpoint, change the API key or remove the provider. Each model has actions to test the connection, edit its settings or remove it. **Test connection** sends a short prompt, which may incur charges. Opening the panel makes no requests to providers.
 
@@ -37,8 +39,8 @@ If a model appears in the picker but Chat reports "The selected model ... is not
 ## Scope and privacy
 
 - The extension runs where the workspace is open. In a remote window, the remote host handles requests and API keys and must be able to reach the endpoint. Only use trusted hosts. `localhost` refers to that host, not your desktop.
-- Chat history, code supplied by Chat and tool results go to the selected endpoint. Only use providers you trust. Prefer HTTPS; HTTP sends data and keys without encryption. Request redirects are rejected.
-- Text, streaming, cancellation and tool calls are supported. Copilot controls tool execution. Image input is not supported. Token counting is a local UTF-8 size estimate, not the server's tokenizer.
+- Chat history, code supplied by Chat and tool results go to the selected endpoint. With image input enabled this includes image attachments and images returned by tools (PNG, JPEG, WebP or GIF). Only use providers you trust. Prefer HTTPS; HTTP sends data and keys without encryption. Request redirects are rejected.
+- Text, streaming, cancellation and tool calls are supported. Copilot controls tool execution. Token counting uses a local UTF-8 size estimate plus 1,024 tokens per image, not the server's tokenizer.
 
 ## Development
 

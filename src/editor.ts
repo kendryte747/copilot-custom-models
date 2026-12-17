@@ -148,6 +148,7 @@ function readModel(): Model {
     contextWindow: field('contextWindow').valueAsNumber,
     maxOutput: field('maxOutput').valueAsNumber,
     tools: field('tools').checked,
+    imageInput: field('imageInput').checked,
   };
 }
 
@@ -170,6 +171,7 @@ export function openEditor(edit: Edit, providers: ProviderView[], send: (command
     field('contextWindow').value = String(current.contextWindow);
     field('maxOutput').value = String(current.maxOutput);
     field('tools').checked = current.tools;
+    field('imageInput').checked = current.imageInput === true;
   }
 
   const title = removing ? (removeAll ? 'Remove provider' : 'Remove model') :

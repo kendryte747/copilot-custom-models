@@ -111,7 +111,7 @@ export class ProvidersPanel {
           </div>
           <label>API base URL<input id="baseUrl" type="url" required spellcheck="false"></label>
           <label class="check warning" hidden><input type="checkbox" id="allowHttp" required>
-            Allow unencrypted HTTP for prompts, tool results and API keys</label>
+            Allow unencrypted HTTP for prompts, images, tool results and API keys</label>
           <label>API key<input id="apiKey" type="password" autocomplete="new-password" spellcheck="false"></label>
           <label class="check" hidden><input type="checkbox" id="removeKey">Remove saved key</label>
         </fieldset>
@@ -128,7 +128,10 @@ export class ProvidersPanel {
             <label>Context window (tokens)<input type="number" id="contextWindow" value="131072" min="2" max="2147483647" required></label>
             <label>Max output (tokens)<input type="number" id="maxOutput" value="8192" min="1" required></label>
           </div>
-          <label class="check"><input type="checkbox" id="tools" checked>Enable tool calling</label>
+          <div class="pair">
+            <label class="check"><input type="checkbox" id="tools" checked>Enable tool calling</label>
+            <label class="check"><input type="checkbox" id="imageInput">Enable image input</label>
+          </div>
         </fieldset>
         <div id="confirmation"></div>
         <div id="error" role="alert"></div>

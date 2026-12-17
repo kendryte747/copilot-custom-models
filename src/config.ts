@@ -10,6 +10,7 @@ export interface Model {
   contextWindow: number;
   maxOutput: number;
   tools: boolean;
+  imageInput?: boolean;
 }
 
 export interface Provider {
