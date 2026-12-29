@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import * as vscode from 'vscode';
-import type { Action, FetchModels, PanelMessage } from './config';
-import { configure, fetchModels } from './manage';
+import type { EditorCommand, PanelMessage } from './config';
+import { discoverModels, probeEfforts } from './discovery';
+import { configure, lookupConnection } from './manage';
 import { Registry } from './registry';
 
 export class ProvidersPanel {
@@ -36,7 +37,7 @@ export class ProvidersPanel {
     const subscription = this.registry.onChange(refresh);
     let busy = false;
     let lookup: AbortController | undefined;
-    const listener = webview.onDidReceiveMessage(async (command: Action | FetchModels | { action: 'ready' }) => {
+    const listener = webview.onDidReceiveMessage(async (command: EditorCommand | { action: 'ready' }) => {
       if (command?.action === 'ready') {
         this.ready = true;
         refresh();
@@ -45,17 +46,25 @@ export class ProvidersPanel {
       }
       if (busy || !command?.action) return;
       lookup?.abort();
-      if (command.action === 'fetchModels') {
+      if (command.action === 'cancelLookup') return;
+      if (command.action === 'fetchModels' || command.action === 'probeEfforts') {
         const { requestId } = command;
         const controller = lookup = new AbortController();
+        const { signal } = controller;
         try {
-          const models = await fetchModels(this.registry, command, controller.signal);
-          if (!controller.signal.aborted) post({ type: 'models', requestId, models });
-        } catch (error) {
-          if (!controller.signal.aborted) post({
-            type: 'models', requestId, models: [],
-            error: error instanceof Error ? error.message : 'Model lookup failed.',
-          });
+          const endpoint = await lookupConnection(this.registry, command);
+          if (command.action === 'fetchModels') {
+            const models = await discoverModels(endpoint, endpoint.key, signal);
+            if (!signal.aborted) post({ type: 'models', requestId, models });
+          } else {
+            const levels = await probeEfforts(endpoint, endpoint.key, command.modelId, signal);
+            if (!signal.aborted) post({ type: 'efforts', requestId, levels });
+          }
+        } catch (e) {
+          const error = e instanceof Error ? e.message : 'Lookup failed.';
+          if (!signal.aborted) post(command.action === 'fetchModels'
+            ? { type: 'models', requestId, models: [], error }
+            : { type: 'efforts', requestId, levels: [], error });
         }
         return;
       }
@@ -131,6 +140,15 @@ export class ProvidersPanel {
           <div class="pair">
             <label class="check"><input type="checkbox" id="tools" checked>Enable tool calling</label>
             <label class="check"><input type="checkbox" id="imageInput">Enable image input</label>
+          </div>
+        </fieldset>
+        <fieldset id="effortSettings">
+          <label>Model<select id="effortModel"></select></label>
+          <div class="model-picker">
+            <label for="thinkingEffort">Thinking effort</label>
+            <select id="thinkingEffort" aria-describedby="effortStatus"></select>
+            <button type="button" id="probeEfforts" title="Check levels (may incur charges)" aria-label="Check thinking effort levels"></button>
+            <div id="effortStatus" role="status"></div>
           </div>
         </fieldset>
         <div id="confirmation"></div>

@@ -8,7 +8,7 @@
     "type": "git",
     "url": "https://github.com/kendryte747/copilot-custom-models.git"
   },
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -27,6 +27,17 @@
       {
         "vendor": "copilot-custom-models",
         "displayName": "Custom Models",
+        "configuration": {
+          "type": "object",
+          "properties": {
+            "providerName": {
+              "type": "string",
+              "title": "Provider name",
+              "description": "Name of the provider saved in Custom Models: Manage Providers."
+            }
+          },
+          "required": ["providerName"]
+        },
         "managementCommand": "copilotCustomModels.manageProviders"
       }
     ],

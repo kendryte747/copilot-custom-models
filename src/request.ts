@@ -153,7 +153,8 @@ function anthropicHistory(turns: Turn[]) {
 }
 
 export function requestBody(
-  provider: Provider, model: Model, messages: readonly vscode.LanguageModelChatRequestMessage[],
+  provider: Pick<Provider, 'protocol' | 'baseUrl'>, model: Omit<Model, 'contextWindow'>,
+  messages: readonly vscode.LanguageModelChatRequestMessage[],
   options: vscode.ProvideLanguageModelChatResponseOptions,
 ) {
   const turns = messages.map(message => turn(message, part => {
@@ -171,12 +172,14 @@ export function requestBody(
   if (required && !tools) throw new Error('This request requires a model with tools enabled.');
 
   const common = { model: model.id, stream: true };
+  const effort = model.thinkingEffort;
   switch (provider.protocol) {
     case 'anthropic':
       return {
         ...common,
         ...anthropicHistory(turns),
         max_tokens: model.maxOutput,
+        output_config: effort ? { effort } : undefined,
         tools: tools?.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })),
         tool_choice: required ? { type: 'any' } : undefined,
       };
@@ -186,6 +189,7 @@ export function requestBody(
         store: false,
         input: responsesHistory(turns),
         max_output_tokens: model.maxOutput,
+        reasoning: effort ? { effort } : undefined,
         tools: tools?.map(t => ({ type: 'function', ...t, strict: false })),
         tool_choice: required ? 'required' : undefined,
       };
@@ -196,6 +200,7 @@ export function requestBody(
         ...common,
         messages: chatHistory(turns),
         [maxTokensField]: model.maxOutput,
+        reasoning_effort: effort,
         tools: tools?.map(t => ({ type: 'function', function: t })),
         tool_choice: required ? 'required' : undefined,
       };

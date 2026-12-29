@@ -10,6 +10,16 @@ Add models from your own endpoints to the native VS Code Chat model picker. The 
 4. Select **Fetch Models** and choose a model, or enter its ID manually. Review the context window and maximum output in tokens. Select **Enable tool calling** and **Enable image input** as supported by your model, then select **Add provider**.
 5. Open Copilot Chat and select the model. If hidden, check **Manage Language Models**. An organization policy can restrict use of third-party models.
 
+Each provider gets its own group in the Copilot Chat model picker. For example, a provider named **Kendryte** lists all its models under **Kendryte**. Existing providers are grouped automatically on upgrade. If VS Code cannot create a group, its models remain under **Custom Models**. Reselect your model after upgrading or renaming a provider.
+
+## Change effort in Copilot Chat
+
+Select your custom model in Copilot Chat, then use **Effort Level** in the model picker. The level saved in **Manage Providers** is the initial choice. Changing it in Chat overrides that choice without editing the provider. **Auto** uses the provider default and sends no effort parameter.
+
+The picker uses the levels saved by the last successful check. For models added before version 0.1.4, choose **Edit model**, wait for the check, then **Save changes** once to restrict the picker to verified levels. Without a saved check, the picker offers the protocol's levels. No control is shown for a model verified to accept only its default. On VS Code versions without model configuration controls, the saved setting still applies.
+
+## Provider endpoints
+
 | Protocol | Example base URL | Appended path | Authentication |
 | --- | --- | --- | --- |
 | OpenAI Chat Completions | `https://api.openai.com/v1` | `/chat/completions` | Bearer token |
@@ -24,13 +34,21 @@ For example, for a Kendryte gateway exposing `Qwen4-35B-A3B-FP8` via Responses, 
 
 ## Manage providers
 
-Run **Custom Models: Manage Providers** to open the providers tab. Search by provider, protocol, base URL or model ID. Each provider shows its authentication status, models, token limits, tool calling and image input settings. The tab refreshes as you make changes.
+Run **Custom Models: Manage Providers** to open the providers tab. Search by provider, protocol, base URL or model ID. Each provider shows its authentication status, models, token limits, thinking effort, tool calling and image input settings. The tab refreshes as you make changes.
+
+**Thinking effort** is set per model. When adding a provider or model, select a model or finish entering its ID to check the available levels. **Edit model** checks that model, and **Edit provider** checks the model selected in the form. Use the refresh button beside **Thinking effort** to check again. **Provider default** omits the effort setting. **None** explicitly requests no reasoning on compatible OpenAI endpoints.
+
+The editor uses advertised levels when available, including [Anthropic model capabilities](https://platform.claude.com/docs/en/api/models/list). Otherwise, it sends a short test prompt for each level, with a limit of 16 output tokens per request. These checks may incur charges: up to seven requests for OpenAI or five for Anthropic, plus one control request if every level is rejected. No chat history is sent. Acceptance does not guarantee the model uses the setting. If the check fails, the editor leaves the protocol's levels available for manual selection.
+
+The extension sends `reasoning_effort` for [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), `reasoning.effort` for [OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create), and `output_config.effort` for [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/effort). Available levels depend on the protocol, and individual models may accept only a subset. If the endpoint rejects a level, select **Provider default** or a supported level.
 
 **Image input** is off by default, including for previously saved models. To use images with an existing model such as `Qwen4-35B-A3B-FP8`, choose **Edit model** (pencil), check **Enable image input**, then **Save changes**. Reselect the model in Chat and attach an image. Both the model and the endpoint must support image input.
 
 Use the provider actions to add models, edit the endpoint, change the API key or remove the provider. Each model has actions to test the connection, edit its settings or remove it. **Test connection** sends a short prompt, which may incur charges. Opening the panel makes no requests to providers.
 
 The extension stores provider metadata in VS Code's extension global state and API keys in Secret Storage. Editing a provider never displays its saved key. Leave the key blank to keep it, enter a replacement or select **Remove saved key**. Changing the protocol or base URL requires replacing or removing an existing key. Removing the last model also removes the provider and its key after confirmation. Existing providers configured outside this extension are not imported or modified.
+
+The extension registers a name reference in the active VS Code profile's `chatLanguageModels.json`, without copying endpoints or keys. Rename or remove providers in **Custom Models: Manage Providers**. The old name stops listing models in Chat. VS Code can retain the empty group and its settings in the profile; adding a provider with that name reuses the group.
 
 ## Remote workspaces
 

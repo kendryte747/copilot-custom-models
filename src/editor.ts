@@ -1,5 +1,8 @@
 import { createElement, RefreshCw, X } from 'lucide';
-import { Action, FetchModels, Model, normalizeBase, PanelMessage, Protocol, protocols, ProviderView } from './config';
+import {
+  Action, EditorCommand, effortLabels, LookupTarget, Model, normalizeBase, PanelMessage, Protocol, protocols,
+  ProviderView, ThinkingEffort, thinkingEfforts,
+} from './config';
 
 export type Edit =
   | { action: 'addProvider' }
@@ -22,10 +25,18 @@ const error = document.getElementById('error')!;
 const fetchButton = form.querySelector<HTMLButtonElement>('#fetchModels')!;
 const modelList = form.querySelector<HTMLSelectElement>('#modelList')!;
 const modelId = field('modelId');
+const effort = form.querySelector<HTMLSelectElement>('#thinkingEffort')!;
+const effortSettings = form.querySelector<HTMLFieldSetElement>('#effortSettings')!;
+const effortModel = form.querySelector<HTMLSelectElement>('#effortModel')!;
+const probeButton = form.querySelector<HTMLButtonElement>('#probeEfforts')!;
+const effortStatus = document.getElementById('effortStatus')!;
+const verified = new Map<string, ThinkingEffort[]>();
 const lookupStatus = document.getElementById('lookupStatus')!;
 let requestId = 0;
+let checkLevels: (advertised?: ThinkingEffort[]) => void;
 
 fetchButton.prepend(createElement(RefreshCw));
+probeButton.append(createElement(RefreshCw));
 function manualEntry() {
   // A late response must not replace edits made after a request started.
   requestId++;
@@ -40,7 +51,7 @@ function manualEntry() {
 
 export function showModels(result: Extract<PanelMessage, { type: 'models' }>) {
   if (!dialog.open || result.requestId !== requestId || submit.disabled) return;
-  fetchButton.disabled = false;
+  fetchButton.disabled = probeButton.disabled = false;
   const { models, error } = result;
   if (error || !models.length) {
     lookupStatus.textContent = (error ?? 'No models found.') + ' Manual entry available.';
@@ -61,6 +72,7 @@ export function showModels(result: Extract<PanelMessage, { type: 'models' }>) {
       }
       manualEntry();
       modelId.focus();
+      checkLevels();
       return;
     }
     modelId.value = item.id;
@@ -71,6 +83,7 @@ export function showModels(result: Extract<PanelMessage, { type: 'models' }>) {
     lookupStatus.textContent = item.contextWindow && item.maxOutput ? 'Token limits from provider.'
       : item.contextWindow ? 'Max output not reported.' : item.maxOutput ? 'Context window not reported.'
       : 'Token limits not reported.';
+    checkLevels(item.efforts);
   }
   modelList.onchange = selectModel;
   const known = models.some(m => m.id === original.id);
@@ -91,12 +104,6 @@ function close() {
 document.getElementById('cancel')!.onclick = close;
 document.getElementById('close')!.onclick = close;
 dialog.oncancel = e => { if (submit.disabled) e.preventDefault(); };
-dialog.onclose = () => { manualEntry(); form.reset(); };
-form.oninput = e => {
-  error.textContent = '';
-  const target = e.target as HTMLElement;
-  if ((connection.contains(target) && target.id !== 'name') || (fetchButton.disabled && model.contains(target))) manualEntry();
-};
 
 export function finishEditor(message?: string) {
   submit.disabled = false;
@@ -106,6 +113,34 @@ export function finishEditor(message?: string) {
     error.scrollIntoView({ block: 'nearest' });
   } else {
     dialog.close();
+  }
+}
+
+function setupEffort(levels: ThinkingEffort[], value = '') {
+  effort.disabled = probeButton.disabled = false;
+  effortStatus.textContent = '';
+  effort.replaceChildren(new Option('Provider default', ''));
+  for (const level of levels) {
+    effort.add(new Option(effortLabels[level], level, false, level === value));
+  }
+}
+
+export function showEfforts(result: Extract<PanelMessage, { type: 'efforts' }>) {
+  if (!dialog.open || result.requestId !== requestId || submit.disabled) return;
+  effort.disabled = probeButton.disabled = false;
+  if (result.error) {
+    effortStatus.textContent = result.error + ' Levels unverified.';
+    return;
+  }
+  const previous = effort.value as ThinkingEffort;
+  verified.set(effortModel.value || modelId.value.trim(), result.levels);
+  setupEffort(result.levels, previous);
+  if (previous && !effort.value) {
+    effortStatus.textContent = effortLabels[previous] + ' unavailable. Provider default selected.';
+    effort.dispatchEvent(new Event('change'));
+  } else {
+    effortStatus.textContent = result.levels.length
+      ? 'Available: ' + result.levels.map(level => effortLabels[level]).join(', ') : 'Provider default only.';
   }
 }
 
@@ -147,12 +182,14 @@ function readModel(): Model {
     id: field('modelId').value.trim(),
     contextWindow: field('contextWindow').valueAsNumber,
     maxOutput: field('maxOutput').valueAsNumber,
+    thinkingEffort: (effort.value || undefined) as Model['thinkingEffort'],
+    supportedEfforts: verified.get(modelId.value.trim()),
     tools: field('tools').checked,
     imageInput: field('imageInput').checked,
   };
 }
 
-export function openEditor(edit: Edit, providers: ProviderView[], send: (command: Action | FetchModels) => void) {
+export function openEditor(edit: Edit, providers: ProviderView[], send: (command: EditorCommand) => void) {
   if (dialog.open) return;
   const provider = 'providerId' in edit ? providers.find(p => p.id === edit.providerId) : undefined;
   const current = 'modelId' in edit ? provider?.models.find(m => m.id === edit.modelId) : undefined;
@@ -184,14 +221,80 @@ export function openEditor(edit: Edit, providers: ProviderView[], send: (command
   submit.textContent = removing || adding || edit.action === 'addModel' ? title : 'Save changes';
   submit.classList.toggle('danger', removing);
 
+  const editingProvider = edit.action === 'editProvider';
+  const edits = new Map<string, Model['thinkingEffort']>();
+  verified.clear();
+  effortSettings.hidden = effortSettings.disabled = model.hidden && !editingProvider;
+  effortModel.parentElement!.hidden = !editingProvider;
+  effortModel.replaceChildren();
+  if (editingProvider) {
+    for (const item of provider!.models) effortModel.add(new Option(item.id, item.id));
+  }
+  const levels = () => thinkingEfforts(connection.hidden ? provider!.protocol : selected());
+  function restoreEffort() {
+    const saved = editingProvider ? provider!.models.find(m => m.id === effortModel.value) : current;
+    const value = edits.has(effortModel.value) ? edits.get(effortModel.value) : saved?.thinkingEffort;
+    setupEffort(levels(), value);
+    if (editingProvider && value && !effort.value) edits.set(effortModel.value, undefined);
+  }
+  function target(): LookupTarget {
+    if (connection.hidden) return { providerId: provider!.id };
+    const savedEndpoint = provider && provider.protocol === selected()
+      && provider.baseUrl === normalizeBase(url.value, selected());
+    if (savedEndpoint && !key.value && !removeKey.checked) return { providerId: provider.id };
+    return { protocol: selected(), baseUrl: url.value, apiKey: key.value.trim(), allowHttp: savedEndpoint || http.checked };
+  }
+  function invalidate() {
+    if (effort.disabled || fetchButton.disabled) send({ action: 'cancelLookup' });
+    requestId++;
+    setupEffort(levels(), effort.value);
+  }
+  checkLevels = advertised => {
+    if (effortSettings.hidden || submit.disabled) return;
+    const id = editingProvider ? effortModel.value : modelId.value.trim();
+    invalidate();
+    if (!id || (!connection.hidden && (!url.checkValidity() || !http.checkValidity() || !key.checkValidity()))) return;
+    if (advertised) return showEfforts({ type: 'efforts', requestId, levels: advertised });
+    try {
+      const endpoint = target();
+      effort.disabled = probeButton.disabled = true;
+      effortStatus.textContent = 'Checking levels... Requests may incur charges.';
+      send({ action: 'probeEfforts', requestId, modelId: id, ...endpoint });
+    } catch (e) {
+      effortStatus.textContent = (e as Error).message;
+    }
+  };
+  effort.onchange = () => {
+    if (editingProvider) edits.set(effortModel.value, (effort.value || undefined) as Model['thinkingEffort']);
+  };
+  effortModel.onchange = () => { restoreEffort(); checkLevels(); };
+  modelId.onchange = () => checkLevels();
+  probeButton.onclick = () => checkLevels();
+  dialog.onclose = () => { invalidate(); manualEntry(); form.reset(); };
+  form.oninput = e => {
+    error.textContent = '';
+    const input = e.target as HTMLElement;
+    if (connection.contains(input) && input.id !== 'name') verified.clear();
+    if ((connection.contains(input) && input.id !== 'name') || (fetchButton.disabled && model.contains(input))) {
+      invalidate();
+      manualEntry();
+    } else if (input === modelId) invalidate();
+  };
+  connection.onchange = e => {
+    if (e.target === field('name')) return;
+    if (editingProvider && e.target === protocol) restoreEffort();
+    if ((e.target === protocol || e.target === url) && key.value) {
+      if (!effortSettings.hidden) effortStatus.textContent = 'Endpoint changed. Levels unverified.';
+      return;
+    }
+    checkLevels();
+  };
   fetchButton.onclick = () => {
     if (adding && (!url.reportValidity() || !http.reportValidity())) return;
+    invalidate();
     manualEntry();
-    fetchButton.disabled = true;
-    const target = provider ? { providerId: provider.id } : {
-      protocol: selected(), baseUrl: url.value, apiKey: key.value.trim(), allowHttp: http.checked,
-    };
-    send({ action: 'fetchModels', requestId, ...target });
+    fetchButton.disabled = probeButton.disabled = true;
+    send({ action: 'fetchModels', requestId, ...target() });
   };
   form.onsubmit = event => {
     event.preventDefault();
@@ -206,15 +309,25 @@ export function openEditor(edit: Edit, providers: ProviderView[], send: (command
         protocol: selected(), baseUrl: url.value, allowHttp: http.checked,
         apiKey: removeKey.checked ? '' : key.value.trim() || undefined,
         model: adding ? readModel() : undefined,
+        efforts: editingProvider ? provider!.models.filter(m => edits.has(m.id) || verified.has(m.id)).map(m => ({
+          id: m.id,
+          thinkingEffort: edits.has(m.id) ? edits.get(m.id) : m.thinkingEffort,
+          supportedEfforts: verified.get(m.id),
+        })) : undefined,
       };
     } else {
       command = { action: 'saveModel', providerId: provider!.id, modelId: current?.id, model: readModel() };
     }
+    invalidate();
     submit.disabled = true;
     form.inert = true;
     send(command);
   };
   dialog.showModal();
+  if (!effortSettings.hidden) {
+    restoreEffort();
+    checkLevels();
+  }
   form.querySelector('.fields')!.scrollTop = 0;
   if (removing) document.getElementById('cancel')!.focus();
   else if (edit.action === 'changeKey') key.focus();

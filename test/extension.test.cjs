@@ -14,9 +14,9 @@ class ToolResult { constructor(callId, content) { Object.assign(this, { callId, 
 class CancellationError extends Error {}
 const token = { onCancellationRequested: () => ({ dispose() {} }) };
 
-function host() {
+function host({ groups = [], providers = [], readOnly = false } = {}) {
   const commands = {};
-  const state = new Map();
+  const state = new Map([['providers', providers]]);
   const secrets = new Map();
   const messages = [];
   let receive, dispose;
@@ -34,27 +34,48 @@ function host() {
   };
   let provider;
   let changes = 0;
+  const added = [];
+  const list = configuration => provider.provideLanguageModelChatInformation({ silent: true, configuration }, token);
+  async function enumerate() {
+    const result = await list();
+    for (const { name, vendor, settings, ...configuration } of groups) {
+      if (vendor === 'copilot-custom-models') result.push(...await list(configuration));
+    }
+    return result;
+  }
   const vscode = {
     Uri: { joinPath: (...parts) => parts.join('/') },
     ViewColumn: { Active: -1 },
     EventEmitter: class {
       listeners = new Set();
       event = fn => { this.listeners.add(fn); return { dispose: () => this.listeners.delete(fn) }; };
-      fire() { changes++; this.listeners.forEach(fn => fn()); }
+      fire() { this.listeners.forEach(fn => fn()); }
     },
     CancellationError,
     LanguageModelChatMessageRole: { User: 1, Assistant: 2 },
+    LanguageModelChatMessage: { User: text => ({ role: 1, content: [new Text(text)] }) },
     LanguageModelChatToolMode: { Auto: 1, Required: 2 },
     LanguageModelTextPart: Text,
     LanguageModelToolCallPart: ToolCall,
     LanguageModelToolResultPart: ToolResult,
     LanguageModelPromptTsxPart: class {},
     LanguageModelDataPart: Data,
-    commands: { registerCommand: (name, run) => commands[name] = run },
-    lm: { registerLanguageModelChatProvider: (vendor, p) => {
-      assert.equal(vendor, require('../package.json').contributes.languageModelChatProviders[0].vendor);
-      provider = p;
-    } },
+    commands: {
+      registerCommand: (name, run) => commands[name] = run,
+      async executeCommand(command, group) {
+        added.push({ command, group });
+        if (readOnly || groups.some(g => g.name === group.name && g.vendor === group.vendor)) throw new Error('Cannot add group');
+        groups.push(group);
+      },
+    },
+    lm: {
+      registerLanguageModelChatProvider: (vendor, p) => {
+        assert.equal(vendor, require('../package.json').contributes.languageModelChatProviders[0].vendor);
+        provider = p;
+        p.onDidChangeLanguageModelChatInformation(() => changes++);
+      },
+      selectChatModels: enumerate,
+    },
     window: {
       createWebviewPanel: () => panel,
     },
@@ -66,9 +87,13 @@ function host() {
     secrets: { get: k => secrets.get(k), store: (k, v) => secrets.set(k, v), delete: k => secrets.delete(k) },
     subscriptions: [],
   });
-  const models = () => provider.provideLanguageModelChatInformation({ silent: true }, token);
+  const models = async () => {
+    // Let the extension complete its queued profile updates before the picker refresh.
+    await new Promise(resolve => setImmediate(resolve));
+    return enumerate();
+  };
   return {
-    provider, models, state, secrets, changes: () => changes, panel, messages,
+    provider, models, list, added, state, secrets, changes: () => changes, panel, messages,
     action: command => receive(command),
     command: id => commands['copilotCustomModels.' + id](),
     async add(protocol, url, key = 'test-key', model = sample) {
@@ -89,6 +114,78 @@ const sample = { id: 'sample-id', contextWindow: 131072, maxOutput: 8192, tools:
 test('the model provider runs alongside Copilot Chat in remote workspaces', () => {
   // A UI-only provider appears in the picker but misses the remote host's model cache.
   assert.deepEqual(require('../package.json').extensionKind, ['workspace']);
+});
+
+test('saved providers get one named group each, including on upgrade and reload', async () => {
+  const vendor = 'copilot-custom-models';
+  const providers = ['Kendryte', 'Second'].map((name, i) => ({
+    id: 'p' + i, name, protocol: 'responses', baseUrl: 'https://example.test', models: [sample],
+  }));
+  const groups = [{ vendor, name: 'Custom Models', settings: {} }];
+  const h = host({ groups, providers });
+  const models = await h.models();
+  assert.deepEqual(models.map(m => m.id), ['p0:sample-id', 'p1:sample-id']);
+  assert.deepEqual(h.added, providers.map(({ name }) => ({
+    command: 'lm.addLanguageModelsProviderGroup', group: { vendor, name, providerName: name },
+  })));
+  assert.deepEqual(await h.list(), []);
+  assert.deepEqual(await h.list({}), []);
+  assert.deepEqual(await h.list({ providerName: 'Kendryte' }), [models[0]]);
+  assert.deepEqual(await h.list({ providerName: 'Second' }), [models[1]]);
+  const reload = host({ groups, providers });
+  assert.deepEqual(await reload.models(), models);
+  assert.equal(reload.added.length, 0);
+});
+
+test('provider groups follow rename, removal and name reuse without exposing keys or endpoints', async () => {
+  const h = host();
+  const baseUrl = 'https://example.test';
+  const model = await h.add('chat', baseUrl);
+  const providerId = h.state.get('providers')[0].id;
+  const edit = { action: 'saveProvider', providerId, protocol: 'chat', baseUrl };
+  await h.action({ ...edit, name: 'New name' });
+  assert.equal((await h.models())[0].id, model.id);
+  assert.deepEqual(await h.list({ providerName: 'Sample' }), []);
+  await h.action({ action: 'saveModel', providerId, model: { ...sample, id: 'another' } });
+  assert.equal((await h.models()).length, 2);
+  assert.equal((await h.list({ providerName: 'New name' })).length, 2);
+  await h.action({ action: 'removeProvider', providerId });
+  assert.deepEqual(await h.models(), []);
+  assert.deepEqual(await h.list({ providerName: 'New name' }), []);
+  await h.add('chat', baseUrl);
+  assert.equal((await h.models()).length, 1);
+  assert.equal(h.added.length, 2);
+  assert.doesNotMatch(JSON.stringify(h.added), /example.test|test-key|apiKey\./);
+});
+
+test('a read-only profile falls back only for providers without a group', async () => {
+  const providers = ['A', 'B'].map(name => ({ id: name, name, protocol: 'chat', models: [sample] }));
+  const groups = [{ vendor: 'copilot-custom-models', name: 'A', providerName: 'A' }];
+  const h = host({ groups, providers, readOnly: true });
+  assert.equal((await h.models()).length, 2);
+  assert.deepEqual((await h.list()).map(m => m.detail), ['B']);
+  assert.deepEqual((await h.list({ providerName: 'A' })).map(m => m.detail), ['A']);
+});
+
+test('identical model IDs in different groups use their own endpoints and keys', async t => {
+  const requests = [];
+  const server = label => endpoint(t, (req, res, body) => {
+    requests.push([label, req.headers.authorization, body.model]);
+    stream(res, [{ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] }]);
+  });
+  const h = host();
+  await h.add('chat', await server('first'), 'first-key');
+  await h.action({
+    action: 'saveProvider', name: 'Second', protocol: 'chat', baseUrl: await server('second'),
+    apiKey: 'second-key', allowHttp: true, model: sample,
+  });
+  assert.equal((await h.models()).length, 2);
+  for (const providerName of ['Second', 'Sample']) {
+    const [model] = await h.list({ providerName });
+    await h.provider.provideLanguageModelChatResponse(model, [{ role: 1, content: [new Text('Test')] }],
+      { toolMode: 1 }, { report() {} }, token);
+  }
+  assert.deepEqual(requests, [['second', 'Bearer second-key', sample.id], ['first', 'Bearer first-key', sample.id]]);
 });
 
 test('add command opens the in-panel form and saves only on submit', async () => {
@@ -149,6 +246,12 @@ test('invalid submissions do not persist partial data or a key', async () => {
     { baseUrl: 'http://example.test' }, { apiKey: 'bad key' }, { model: undefined },
     { model: { ...sample, maxOutput: 131072 } }, { model: { ...sample, contextWindow: -1 } },
     { model: { ...sample, imageInput: 'false' } },
+    { model: { ...sample, thinkingEffort: 'unknown' } }, { model: { ...sample, thinkingEffort: 1 } },
+    { model: { ...sample, supportedEfforts: 'high' } },
+    { model: { ...sample, supportedEfforts: ['low', 'low'] } },
+    { model: { ...sample, supportedEfforts: ['low'], thinkingEffort: 'medium' } },
+    { protocol: 'anthropic', model: { ...sample, supportedEfforts: ['none'] } },
+    { protocol: 'anthropic', model: { ...sample, thinkingEffort: 'minimal' } },
   ]) {
     await h.action({ ...input, ...bad });
     assert.ok(h.messages.at(-1).error);
@@ -156,6 +259,50 @@ test('invalid submissions do not persist partial data or a key', async () => {
   assert.equal(h.secrets.size, 0);
   assert.equal(h.changes(), 0);
   assert.doesNotMatch(JSON.stringify(h.messages), /test-key|bad key/);
+});
+
+test('the Chat picker reflects saved levels per model and forgets them after an endpoint change', async () => {
+  const h = host();
+  const baseUrl = 'https://example.test';
+  const model = await h.add('responses', baseUrl, '', { ...sample, supportedEfforts: [] });
+  assert.equal(model.configurationSchema, undefined);
+  const providerId = h.messages.at(-2).providers[0].id;
+  const edit = { action: 'saveProvider', name: 'Sample', providerId, baseUrl, protocol: 'responses' };
+  await h.action({ ...edit, efforts: [{ id: sample.id, thinkingEffort: 'high', supportedEfforts: ['low', 'high', 'xhigh'] }] });
+  await h.action({ action: 'saveModel', providerId, model: { ...sample, id: 'another', supportedEfforts: ['low'] } });
+  const [first, second] = await h.models();
+  assert.equal(first.id, model.id);
+  assert.deepEqual(first.configurationSchema.properties.reasoningEffort, {
+    type: 'string', title: 'Effort Level', group: 'navigation',
+    enum: ['default', 'low', 'high', 'xhigh'],
+    enumItemLabels: ['Auto', 'Low', 'High', 'X-High'], default: 'high',
+    enumDescriptions: ['Use the provider default', 'Favor speed over depth',
+      'More reasoning for complex tasks', 'Deeper reasoning for harder problems'],
+  });
+  assert.deepEqual(second.configurationSchema.properties.reasoningEffort.enum, ['default', 'low']);
+  assert.equal(second.configurationSchema.properties.reasoningEffort.default, 'default');
+  await h.action({ ...edit, protocol: 'anthropic', baseUrl: 'https://new.test' });
+  assert.deepEqual((await h.models())[0].configurationSchema.properties.reasoningEffort.enum,
+    ['default', 'low', 'medium', 'high', 'xhigh', 'max']);
+});
+
+test('changing protocols checks the thinking effort of every saved model', async () => {
+  const h = host();
+  const baseUrl = 'https://example.test';
+  await h.add('responses', baseUrl, '', { ...sample, thinkingEffort: 'high' });
+  const providerId = h.messages.at(-2).providers[0].id;
+  const model = { ...sample, id: 'another', thinkingEffort: 'none' };
+  await h.action({ action: 'saveModel', providerId, model });
+  const edit = { action: 'saveProvider', name: 'Sample', providerId, protocol: 'anthropic', baseUrl };
+  await h.action(edit);
+  assert.match(h.messages.at(-1).error, /thinking effort.*another/);
+  assert.equal(h.state.get('providers')[0].protocol, 'responses');
+  await h.action({ action: 'saveModel', providerId, modelId: model.id, model: { ...model, thinkingEffort: 'low' } });
+  await h.action(edit);
+  assert.equal(h.messages.at(-1).error, undefined);
+  const [provider] = h.messages.at(-2).providers;
+  assert.equal(provider.protocol, 'anthropic');
+  assert.deepEqual(provider.models.map(m => m.thinkingEffort), ['high', 'low']);
 });
 
 test('add, edit and remove models and reject duplicate names or IDs', async () => {
@@ -274,6 +421,65 @@ function stream(res, chunks) {
   setImmediate(() => res.end(data.subarray(split)));
 }
 
+test('effort discovery uses Anthropic metadata without generating a completion', async t => {
+  const info = { id: 'sample-id', capabilities: { effort: {
+    supported: true, low: { supported: true }, high: { supported: true }, max: { supported: false },
+  } } };
+  const baseUrl = await endpoint(t, (req, res) => {
+    assert.equal(req.method, 'GET');
+    assert.equal(req.headers['x-api-key'], 'test-key');
+    res.end(JSON.stringify(req.url.endsWith('/models') ? { data: [info] } : info));
+  });
+  const h = host();
+  await h.add('anthropic', baseUrl);
+  const providerId = h.messages.at(-2).providers[0].id;
+  await h.action({ action: 'fetchModels', requestId: 1, providerId });
+  assert.deepEqual(h.messages.at(-1).models[0].efforts, ['low', 'high']);
+  await h.action({ action: 'probeEfforts', requestId: 2, providerId, modelId: sample.id, baseUrl: 'https://other.invalid' });
+  assert.deepEqual(h.messages.at(-1), { type: 'efforts', requestId: 2, levels: ['low', 'high'] });
+  await h.action({ action: 'saveProvider', name: 'Sample', providerId, protocol: 'anthropic', baseUrl,
+    efforts: [{ id: sample.id, thinkingEffort: 'high' }] });
+  assert.equal(h.messages.at(-2).providers[0].models[0].thinkingEffort, 'high');
+  assert.doesNotMatch(JSON.stringify(h.messages), /test-key|apiKey\./);
+});
+
+test('effort checks distinguish default-only models from bad requests and transient failures', async t => {
+  let count = 0;
+  const baseUrl = await endpoint(t, (_req, res, body) => {
+    count++;
+    if (body.model === 'limited') res.writeHead(429).end('private response');
+    else if (body.model === 'invalid' || body.reasoning_effort) res.writeHead(400).end('private response');
+    else res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"choices":[{}]}');
+  });
+  const h = host();
+  await h.command('addProvider');
+  const command = { action: 'probeEfforts', requestId: 1, protocol: 'chat', baseUrl, apiKey: 'draft-key', modelId: 'limited' };
+  await h.action(command);
+  assert.match(h.messages.at(-1).error, /HTTP access/);
+  assert.equal(count, 0);
+  await h.action({ ...command, allowHttp: true });
+  assert.match(h.messages.at(-1).error, /429/);
+  assert.equal(count, 1);
+  await h.action({ ...command, allowHttp: true, modelId: 'invalid' });
+  assert.ok(h.messages.at(-1).error);
+  await h.action({ ...command, allowHttp: true, modelId: 'default' });
+  assert.deepEqual(h.messages.at(-1), { type: 'efforts', requestId: 1, levels: [] });
+  assert.doesNotMatch(JSON.stringify(h.messages), /private response|draft-key/);
+});
+
+test('cancelling an effort check stops further requests and suppresses stale results', async t => {
+  const started = Promise.withResolvers();
+  const baseUrl = await endpoint(t, () => started.resolve());
+  const h = host();
+  await h.command('addProvider');
+  const pending = h.action({ action: 'probeEfforts', requestId: 1, protocol: 'chat', baseUrl,
+    modelId: sample.id, allowHttp: true });
+  await started.promise;
+  await h.action({ action: 'cancelLookup' });
+  await pending;
+  assert.deepEqual(h.messages, []);
+});
+
 const schema = { type: 'object', properties: { x: { type: 'number' } } };
 const tools = [{ name: 'lookup', description: 'Find x', inputSchema: schema }];
 const history = [
@@ -287,6 +493,7 @@ const item = { type: 'function_call', call_id: 'call', name: 'lookup', arguments
 const cases = [
   {
     protocol: 'chat', path: '/chat/completions',
+    effort: 'none', effortFields: { reasoning_effort: 'none' },
     chunks: [
       { choices: [{ delta: { content: '\u4f60' } }] },
       { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call', function: { name: 'lookup', arguments: '{"x":' } }] } }] },
@@ -304,6 +511,7 @@ const cases = [
   },
   {
     protocol: 'responses', path: '/responses',
+    effort: 'xhigh', effortFields: { reasoning: { effort: 'xhigh' } },
     chunks: [
       { type: 'response.output_text.delta', delta: '\u4f60' },
       { type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '' } },
@@ -323,6 +531,7 @@ const cases = [
   },
   {
     protocol: 'anthropic', path: '/messages',
+    effort: 'max', effortFields: { output_config: { effort: 'max' } },
     chunks: [
       { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '\u4f60' } },
       { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', name: 'lookup', id: 'call', input: {} } },
@@ -344,7 +553,80 @@ const cases = [
   },
 ];
 
-for (const { protocol, path, chunks, check } of cases) {
+for (const { protocol, path, chunks, check, effort, effortFields } of cases) {
+  test(protocol + ': Copilot effort overrides do not change the saved model', async t => {
+    const bodies = [];
+    const url = await endpoint(t, (_req, res, body) => {
+      bodies.push(body);
+      stream(res, chunks);
+    });
+    const h = host();
+    const info = await h.add(protocol, url, 'test-key', {
+      ...sample, thinkingEffort: 'low', supportedEfforts: ['low', effort],
+    });
+    const send = modelConfiguration => h.provider.provideLanguageModelChatResponse(info, history,
+      { tools, toolMode: 2, modelConfiguration }, { report() {} }, token);
+    await send({ reasoningEffort: effort });
+    await send({ reasoningEffort: 'default' });
+    await send({ reasoningEffort: 'medium' });
+    await send();
+    const [selected, reset, stale, saved] = bodies;
+    assert.deepEqual(selected, { ...reset, ...effortFields });
+    for (const key of ['reasoning_effort', 'reasoning', 'output_config']) assert.ok(!(key in reset));
+    assert.deepEqual(stale, saved);
+    assert.equal(saved.reasoning_effort ?? saved.reasoning?.effort ?? saved.output_config?.effort, 'low');
+    assert.equal(h.changes(), 1);
+  });
+
+  test(protocol + ': checks the levels accepted for a draft model', async t => {
+    const levels = ['low', 'high', 'xhigh'];
+    const checked = [];
+    const baseUrl = await endpoint(t, (req, res, body) => {
+      if (req.method === 'GET') return res.writeHead(404).end();
+      assert.equal(req.url, '/proxy/v1' + path);
+      assert.equal(body.model, sample.id);
+      assert.equal(body.stream, true);
+      assert.equal(body.max_tokens ?? body.max_output_tokens, 16);
+      assert.equal(req.headers[protocol === 'anthropic' ? 'x-api-key' : 'authorization'],
+        protocol === 'anthropic' ? 'draft-key' : 'Bearer draft-key');
+      const level = protocol === 'chat' ? body.reasoning_effort
+        : protocol === 'responses' ? body.reasoning.effort : body.output_config.effort;
+      checked.push(level);
+      if (!levels.includes(level)) return res.writeHead(422).end('unsupported level');
+      stream(res, [protocol === 'responses' ? { type: 'response.created' }
+        : protocol === 'anthropic' ? { type: 'message_start' } : { choices: [{ delta: {} }] }]);
+    });
+    const h = host();
+    await h.command('addProvider');
+    await h.action({ action: 'probeEfforts', requestId: 4, protocol, baseUrl, apiKey: 'draft-key',
+      modelId: sample.id, allowHttp: true });
+    assert.deepEqual(h.messages.at(-1), { type: 'efforts', requestId: 4, levels });
+    assert.equal(checked.length, protocol === 'anthropic' ? 5 : 7);
+    assert.equal(h.changes(), 0);
+    assert.equal(h.secrets.size, 0);
+  });
+
+  test(protocol + ': sends the selected thinking effort and omits it after reset', async t => {
+    const bodies = [];
+    const url = await endpoint(t, (_req, res, body) => {
+      bodies.push(body);
+      stream(res, chunks);
+    });
+    const h = host();
+    const model = await h.add(protocol, url, 'test-key', { ...sample, thinkingEffort: effort });
+    const [provider] = h.messages.at(-2).providers;
+    assert.equal(provider.models[0].thinkingEffort, effort);
+    const send = () => h.provider.provideLanguageModelChatResponse(model, history, { toolMode: 2, tools },
+      { report() {} }, token);
+    await send();
+    await h.action({ action: 'saveModel', providerId: provider.id, modelId: sample.id, model: sample });
+    assert.equal(h.messages.at(-1).error, undefined);
+    await send();
+    const [configured, reset] = bodies;
+    for (const key of ['reasoning_effort', 'reasoning', 'output_config']) assert.ok(!(key in reset));
+    assert.deepEqual(configured, { ...reset, ...effortFields });
+  });
+
   test(protocol + ': sends tool history and streams text and one complete call', async t => {
     const url = await endpoint(t, (req, res, body) => {
       assert.equal(req.url, '/proxy/v1' + path);

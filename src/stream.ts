@@ -156,7 +156,7 @@ export function apiHeaders(protocol: Provider['protocol'], key?: string) {
   return headers;
 }
 
-async function* events(response: Response) {
+export async function* events(response: Response) {
   if (!response.body) throw new Error('Missing provider response body.');
   if (response.headers.get('content-type')?.includes('application/json')) {
     yield { data: await response.text(), event: undefined };

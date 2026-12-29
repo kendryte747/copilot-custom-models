@@ -1,11 +1,11 @@
 import {
   createElement, Check, CircleAlert, KeyRound, LoaderCircle, Pencil, Plus, PlugZap, Search, Server, Trash2,
 } from 'lucide';
-import { Action, FetchModels, PanelMessage, protocols, ProviderView } from './config';
-import { Edit, finishEditor, openEditor, showModels } from './editor';
+import { Action, EditorCommand, effortLabels, PanelMessage, protocols, ProviderView } from './config';
+import { Edit, finishEditor, openEditor, showEfforts, showModels } from './editor';
 
 declare function acquireVsCodeApi(): {
-  postMessage(message: Action | FetchModels | { action: 'ready' }): void;
+  postMessage(message: EditorCommand | { action: 'ready' }): void;
   getState(): { query: string } | undefined;
   setState(state: { query: string }): void;
 };
@@ -19,8 +19,8 @@ const status = document.getElementById('status')!;
 let pending: Action['action'] | undefined;
 let testing = '';
 
-function send(command: Action | FetchModels) {
-  if (command.action !== 'fetchModels') pending = command.action;
+function send(command: EditorCommand) {
+  if (!('requestId' in command) && command.action !== 'cancelLookup') pending = command.action;
   status.textContent = '';
   vscode.postMessage(command);
 }
@@ -67,7 +67,8 @@ function modelRow(providerId: string, model: ProviderView['models'][number]) {
   );
   row.append(element('td', modelId), element('td', model.contextWindow.toLocaleString()),
     element('td', model.maxOutput.toLocaleString()), element('td', model.tools ? 'Enabled' : 'Off'),
-    element('td', model.imageInput ? 'Enabled' : 'Off'), actions);
+    element('td', model.imageInput ? 'Enabled' : 'Off'),
+    element('td', model.thinkingEffort ? effortLabels[model.thinkingEffort] : 'Default'), actions);
   return row;
 }
 
@@ -90,7 +91,7 @@ function section(provider: ProviderView, models: ProviderView['models']) {
   const table = element('table');
   table.setAttribute('aria-label', provider.name + ' models');
   const heading = table.createTHead().insertRow();
-  for (const label of ['Model', 'Context', 'Max output', 'Tools', 'Images', '']) heading.append(element('th', label));
+  for (const label of ['Model', 'Context', 'Max output', 'Tools', 'Images', 'Effort', '']) heading.append(element('th', label));
   const body = table.createTBody();
   for (const model of models) body.append(modelRow(providerId, model));
   group.append(top, details, table);
@@ -123,6 +124,7 @@ search.oninput = () => {
 
 window.addEventListener('message', ({ data }: MessageEvent<PanelMessage>) => {
   if (data.type === 'models') return showModels(data);
+  if (data.type === 'efforts') return showEfforts(data);
   if (data.type === 'providers') {
     providers = data.providers;
     tests.clear();

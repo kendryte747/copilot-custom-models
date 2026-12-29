@@ -1,11 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import * as vscode from 'vscode';
-import { Action, Connection, FetchModels, Model, normalizeBase, protocols, Provider } from './config';
-import { discoverModels } from './discovery';
+import { Action, Connection, LookupTarget, Model, normalizeBase, Protocol, protocols, Provider, thinkingEfforts } from './config';
 import { Registry } from './registry';
 import { send } from './stream';
 
-function validateModel(input?: Model, existing: Model[] = [], previousId?: string): Model {
+function validateEffort(protocol: Protocol, model: Model) {
+  const levels = thinkingEfforts(protocol);
+  const supported = model.supportedEfforts;
+  if (supported !== undefined && (!Array.isArray(supported) || supported.some(level => !levels.includes(level))
+      || new Set(supported).size !== supported.length)) {
+    throw new Error('Invalid supported thinking effort levels.');
+  }
+  if (model.thinkingEffort !== undefined && !(supported ?? levels).includes(model.thinkingEffort)) {
+    throw new Error(`Invalid thinking effort for ${model.id} on ${protocols[protocol].label}. Choose Provider default or a supported level.`);
+  }
+}
+
+function validateModel(protocol: Protocol, input?: Model, existing: Model[] = [], previousId?: string): Model {
   if (!input || typeof input.id !== 'string' || !input.id.trim()) throw new Error('Enter a model ID.');
   const id = input.id.trim();
   if (existing.some(model => model.id !== previousId && model.id === id)) {
@@ -20,7 +31,9 @@ function validateModel(input?: Model, existing: Model[] = [], previousId?: strin
   }
   if (typeof tools !== 'boolean') throw new Error('Invalid tool setting.');
   if (typeof imageInput !== 'boolean') throw new Error('Invalid image input setting.');
-  return { id, contextWindow, maxOutput, tools, imageInput };
+  validateEffort(protocol, input);
+  return { id, contextWindow, maxOutput, tools, imageInput,
+    thinkingEffort: input.thinkingEffort, supportedEfforts: input.supportedEfforts };
 }
 
 function validateConnection(data: Connection, current?: Provider) {
@@ -40,15 +53,14 @@ function validateConnection(data: Connection, current?: Provider) {
   return { protocol, baseUrl, key };
 }
 
-export async function fetchModels(registry: Registry, request: FetchModels, signal: AbortSignal) {
+export async function lookupConnection(registry: Registry, request: LookupTarget) {
   // Never combine a saved credential with a URL supplied by the webview.
   if ('providerId' in request) {
     const provider = registry.providers.find(p => p.id === request.providerId);
     if (!provider) throw new Error('This provider no longer exists.');
-    return discoverModels(provider, await registry.key(provider), signal);
+    return { protocol: provider.protocol, baseUrl: provider.baseUrl, key: await registry.key(provider) };
   }
-  const connection = validateConnection(request);
-  return discoverModels(connection, connection.key, signal);
+  return validateConnection(request);
 }
 
 async function saveProvider(registry: Registry, data: Extract<Action, { action: 'saveProvider' }>, current?: Provider) {
@@ -58,9 +70,16 @@ async function saveProvider(registry: Registry, data: Extract<Action, { action: 
     throw new Error('That provider name is already in use.');
   }
   const { protocol, baseUrl, key } = validateConnection(data, current);
+  const changed = current && (protocol !== current.protocol || baseUrl !== current.baseUrl || key !== undefined);
+  const models = current ? current.models.map(model => {
+    const edit = data.efforts?.find(m => m.id === model.id);
+    const next = edit ? { ...model, thinkingEffort: edit.thinkingEffort, supportedEfforts: edit.supportedEfforts }
+      : changed ? { ...model, supportedEfforts: undefined } : model;
+    validateEffort(protocol, next);
+    return next;
+  }) : [validateModel(protocol, data.model)];
   await registry.save({
-    id: current?.id ?? randomUUID(), name, protocol, baseUrl,
-    models: current?.models ?? [validateModel(data.model)],
+    id: current?.id ?? randomUUID(), name, protocol, baseUrl, models,
   }, key);
 }
 
@@ -87,7 +106,7 @@ export async function configure(registry: Registry, command: Action) {
   const model = provider.models.find(m => m.id === command.modelId);
   if (command.modelId !== undefined && !model) throw new Error('This model no longer exists.');
   if (command.action === 'saveModel') {
-    const next = validateModel(command.model, provider.models, command.modelId);
+    const next = validateModel(provider.protocol, command.model, provider.models, command.modelId);
     const models = model ? provider.models.map(m => m === model ? next : m) : [...provider.models, next];
     return registry.save({ ...provider, models });
   }
