@@ -286,6 +286,27 @@ test('the Chat picker reflects saved levels per model and forgets them after an 
     ['default', 'low', 'medium', 'high', 'xhigh', 'max']);
 });
 
+test('the Chat picker shortens crowded effort rows without changing their values or defaults', async () => {
+  const h = host();
+  const model = await h.add('responses', 'https://example.test', '', { ...sample, thinkingEffort: 'high' });
+  const full = model.configurationSchema.properties.reasoningEffort;
+  assert.deepEqual(full.enum, ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(full.enumItemLabels, ['Auto', 'Off', 'Min', 'L', 'M', 'H', 'XH', 'Max']);
+  assert.equal(full.default, 'high');
+  assert.match(full.enumDescriptions[1], /^None:/);
+  assert.match(full.enumDescriptions[5], /^High:/);
+  assert.match(full.enumDescriptions[6], /^Extra high:/);
+
+  const supportedEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+  await h.action({ action: 'saveModel', providerId: h.messages.at(-2).providers[0].id, modelId: sample.id,
+    model: { ...sample, supportedEfforts } });
+  const subset = (await h.models())[0].configurationSchema.properties.reasoningEffort;
+  assert.deepEqual(subset.enum, ['default', ...supportedEfforts]);
+  assert.deepEqual(subset.enumItemLabels, ['Auto', 'Min', 'Low', 'Med', 'High', 'XH']);
+  assert.equal(subset.default, 'default');
+  assert.match(subset.enumDescriptions[3], /^Medium:/);
+});
+
 test('changing protocols checks the thinking effort of every saved model', async () => {
   const h = host();
   const baseUrl = 'https://example.test';

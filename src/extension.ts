@@ -11,9 +11,17 @@ type ChatOptions = vscode.ProvideLanguageModelChatResponseOptions & {
   readonly modelConfiguration?: { readonly reasoningEffort?: unknown };
 };
 
+// VS Code renders every choice, including Auto, in one non-wrapping row.
+const pickerLabels = { ...effortLabels, xhigh: 'X-High' };
+const shortLabels = { ...pickerLabels, none: 'Off', minimal: 'Min', medium: 'Med', xhigh: 'XH' };
+const compactLabels = { ...shortLabels, low: 'L', medium: 'M', high: 'H' };
+
 function effortSchema(protocol: Protocol, model: Model) {
   const levels = model.supportedEfforts ?? thinkingEfforts(protocol);
   if (!levels.length) return undefined;
+  const labels = levels.length >= 6 ? compactLabels : levels.length >= 4 ? shortLabels : pickerLabels;
+  const descriptions = levels.map(level => labels[level] === pickerLabels[level]
+    ? effortDescriptions[level] : `${effortLabels[level]}: ${effortDescriptions[level]}`);
   return {
     properties: {
       reasoningEffort: {
@@ -21,8 +29,8 @@ function effortSchema(protocol: Protocol, model: Model) {
         title: 'Effort Level',
         group: 'navigation',
         enum: ['default', ...levels],
-        enumItemLabels: ['Auto', ...levels.map(level => level === 'xhigh' ? 'X-High' : effortLabels[level])],
-        enumDescriptions: [effortDescriptions.default, ...levels.map(level => effortDescriptions[level])],
+        enumItemLabels: ['Auto', ...levels.map(level => labels[level])],
+        enumDescriptions: [effortDescriptions.default, ...descriptions],
         default: model.thinkingEffort ?? 'default',
       },
     },
